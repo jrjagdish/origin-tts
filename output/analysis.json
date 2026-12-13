@@ -1,0 +1,65 @@
+{
+    "language": "Hindi",
+    "characters": [
+        {
+            "id": "narrator",
+            "name": "Narrator",
+            "description": "Story narrator",
+            "voice_gender": "male",
+            "suggested_voice_style": "Deep cinematic voice"
+        },
+        {
+            "id": "rahul",
+            "name": "राहुल",
+            "description": "Protagonist who is lost and frightened",
+            "voice_gender": "male",
+            "suggested_voice_style": "Anxious and young"
+        },
+        {
+            "id": "stranger",
+            "name": "अजनबी",
+            "description": "A mysterious person in the dark",
+            "voice_gender": "male",
+            "suggested_voice_style": "Deep and mysterious"
+        }
+    ],
+    "scenes": [
+        {
+            "scene_id": 1,
+            "description": "A quiet, dark village at midnight where Rahul encounters a mysterious stranger.",
+            "mood": "Suspenseful",
+            "segments": [
+                {
+                    "speaker": "narrator",
+                    "text": "रात के बारह बज चुके थे। गाँव में चारों तरफ सन्नाटा था।",
+                    "emotion": "Suspenseful",
+                    "style": "Slow cinematic narration"
+                },
+                {
+                    "speaker": "rahul",
+                    "text": "कौन है वहाँ? सामने आओ!",
+                    "emotion": "Fearful",
+                    "style": "Tense and loud"
+                },
+                {
+                    "speaker": "stranger",
+                    "text": "तुम यहाँ क्या कर रहे हो?",
+                    "emotion": "Mysterious",
+                    "style": "Calm and questioning"
+                },
+                {
+                    "speaker": "rahul",
+                    "text": "मैं... मैं रास्ता भटक गया हूँ।",
+                    "emotion": "Nervous",
+                    "style": "Stuttering and hesitant"
+                },
+                {
+                    "speaker": "narrator",
+                    "text": "अचानक पीछे से किसी के हँसने की आवाज आई।",
+                    "emotion": "Eerie",
+                    "style": "Suspenseful narration"
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f6f7f4" />
+    <title>Media &amp; Voice Studio</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Media and Voice Studio home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5v-9Z"/><path d="m4.5 7.7 7.5 4.4 7.5-4.4M12 12v8.5"/></svg>
+        </span>
+        <span>studio<span class="brand-period">.</span></span>
+      </a>
+      <div class="topbar-center"><span class="status-dot"></span> GEMINI CREATIVE WORKSPACE</div>
+      <a class="api-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Get an API key <span aria-hidden="true">↗</span></a>
+    </header>
+
+    <main class="workspace">
+      <section class="intro">
+        <div>
+          <p class="eyebrow">YOUR CREATIVE WORKSPACE</p>
+          <h1>Make something<br /><span>worth listening to.</span></h1>
+          <p class="intro-copy">Turn media into a story, or bring a script of your own.</p>
+        </div>
+        <div class="step-rail" aria-label="Studio workflow">
+          <span class="step active"><span>01</span> Add your source</span><i></i>
+          <span class="step"><span>02</span> Shape the script</span><i></i>
+          <span class="step"><span>03</span> Create voice</span>
+        </div>
+      </section>
+
+      <div class="studio-grid">
+        <section class="panel source-panel" aria-labelledby="source-heading">
+          <div class="panel-heading">
+            <div class="panel-title">
+              <span class="section-number">01</span>
+              <div><h2 id="source-heading">Choose your source</h2><p>Upload media or paste a script.</p></div>
+            </div>
+            <span class="pill">SOURCE</span>
+          </div>
+
+          <div class="source-tabs" role="tablist" aria-label="Choose an input type">
+            <button class="source-tab active" id="media-mode" type="button" role="tab" aria-selected="true" aria-controls="media-source-panel">Upload media</button>
+            <button class="source-tab" id="script-mode" type="button" role="tab" aria-selected="false" aria-controls="script-source-panel">Paste a script</button>
+          </div>
+
+          <div id="media-source-panel" role="tabpanel" aria-labelledby="media-mode">
+            <label class="dropzone" id="dropzone" for="media-input" tabindex="0">
+              <input id="media-input" type="file" accept="image/*,audio/*,video/*,.mp4,.mov,.webm,.mp3,.wav,.m4a,.aac,.ogg,.flac" />
+              <span class="upload-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M5 14.5v4A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-4"/></svg>
+              </span>
+              <strong>Drop your file here</strong>
+              <span class="drop-hint">or <span class="browse-link">browse files</span></span>
+              <span class="file-types">IMAGE · AUDIO · VIDEO <b>·</b> UP TO 20 MB</span>
+            </label>
+
+            <div class="media-preview hidden" id="media-preview">
+              <div class="preview-content" id="preview-content"></div>
+              <div class="preview-meta"><span id="file-name"></span><button class="icon-button" id="remove-file" type="button" aria-label="Remove file">×</button></div>
+            </div>
+
+            <div class="source-actions">
+              <button class="button button-primary" id="identify-button" type="button" disabled>
+                <span class="button-icon" aria-hidden="true">✦</span><span class="button-label">Identify media</span>
+              </button>
+              <button class="button button-quiet" id="sample-button" type="button">Try a sample <span aria-hidden="true">↗</span></button>
+            </div>
+            <p class="privacy-note"><span aria-hidden="true">◈</span> Your media is sent securely to Gemini for analysis.</p>
+            <div class="notice hidden" id="identify-error" role="alert"></div>
+          </div>
+
+          <div class="script-source hidden" id="script-source-panel" role="tabpanel" aria-labelledby="script-mode">
+            <label class="paste-label" for="pasted-script">YOUR SCRIPT <span>UP TO 5,000 CHARACTERS</span></label>
+            <textarea id="pasted-script" maxlength="5000" placeholder="Paste narration or dialogue here. Add speaker labels like “Narrator:” or “Maya:” to help identify each character."></textarea>
+            <div class="paste-footer"><span>Gemini will match a voice to each speaker.</span><span id="paste-character-count">0 / 5000</span></div>
+            <button class="button button-primary use-script-button" id="use-script-button" type="button" disabled>
+              <span class="button-icon" aria-hidden="true">✦</span><span>Use this script</span>
+            </button>
+            <div class="notice hidden" id="script-error" role="alert"></div>
+          </div>
+        </section>
+
+        <section class="panel studio-panel" aria-labelledby="studio-heading">
+          <div class="panel-heading">
+            <div class="panel-title">
+              <span class="section-number">02</span>
+              <div><h2 id="studio-heading">Script &amp; voice studio</h2><p>Make it yours, then bring it to life.</p></div>
+            </div>
+            <span class="pill pill-green">STUDIO</span>
+          </div>
+
+          <div class="empty-state" id="empty-state">
+            <span class="empty-orbit" aria-hidden="true"><span>✦</span></span>
+            <strong>Your story starts here</strong>
+            <p>Analyze media or paste a script to load<br />an editable voiceover draft.</p>
+          </div>
+
+          <div class="result hidden" id="result">
+            <div class="result-topline"><span class="result-label" id="result-source-label">GEMINI IDENTIFICATION</span><span id="result-time"></span></div>
+            <h3 id="result-title"></h3>
+            <div class="summary-block"><p id="result-summary"></p></div>
+            <div class="identified-list hidden" id="identified-list">
+              <span class="result-label">WHAT STANDS OUT</span><div id="identified-items"></div>
+            </div>
+            <label class="script-label" for="script-input"><span>VOICEOVER SCRIPT</span><span>EDITABLE</span></label>
+            <textarea id="script-input" maxlength="5000" placeholder="Your voiceover script will appear here..."></textarea>
+            <div class="script-footer"><span>Refine your words before generating audio.</span><span id="character-count">0 / 5000</span></div>
+          </div>
+
+          <div class="voice-controls">
+            <div class="voice-plan">
+              <div class="voice-plan-heading"><span class="control-label">AI VOICE CAST</span><span class="auto-badge">AUTO-MATCHED</span></div>
+              <div class="voice-cast" id="voice-cast"><span class="cast-empty">Gemini will match a voice to each narrator and character.</span></div>
+            </div>
+            <button class="button button-generate" id="generate-button" type="button" disabled>
+              <span class="button-label">Generate voiceover</span><span class="generate-mark" aria-hidden="true">↗</span>
+            </button>
+            <div class="generation-progress hidden" id="audio-progress" role="status" aria-live="polite">
+              <div class="progress-heading"><span id="progress-message">Preparing your voiceover...</span><span id="progress-percent">0%</span></div>
+              <div class="progress-track" id="progress-track" role="progressbar" aria-label="Voiceover generation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <span id="progress-fill"></span>
+              </div>
+            </div>
+            <div class="notice hidden" id="audio-error" role="alert"></div>
+            <div class="audio-result hidden" id="audio-result">
+              <div class="audio-heading"><span class="audio-wave" aria-hidden="true">▂ ▅ ▃ ▆ ▄ ▇ ▂</span><span>YOUR VOICEOVER</span></div>
+              <audio id="audio-player" controls></audio>
+              <a class="download-link" id="download-link" download="voiceover.mp3">Download MP3 <span aria-hidden="true">↓</span></a>
+            </div>
+          </div>
+        </section>
+      </div>
+      <footer class="footer"><span>MEDIA &amp; VOICE STUDIO</span><span>MADE TO FIND THE STORY IN EVERY FRAME.</span></footer>
+    </main>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>
