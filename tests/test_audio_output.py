@@ -1,11 +1,9 @@
 import base64
 import json
-import threading
 import time
 import unittest
 import wave
 from io import BytesIO
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -18,73 +16,60 @@ from app.main import (
     app,
     AudioJob,
     AudioRequest,
+    StoryRequest,
     audio_jobs,
     audio_jobs_lock,
+    identify_media,
     generate_voiceover,
-    merge_pcm_to_mp3,
+    pcm_to_mp3,
     run_audio_job,
     wav_to_pcm,
-    VOICE_TEMP_ROOT,
 )
-
-
-class FakeModels:
-    def __init__(self, plan: dict[str, object] | None = None) -> None:
-        self.plan = plan or {
-            "cast": [
-                {
-                    "name": "Narrator",
-                    "role": "Narrator",
-                    "description": "Steady and warm",
-                    "voice": "Kore",
-                },
-                {
-                    "name": "Mira",
-                    "role": "Explorer",
-                    "description": "Curious and bright",
-                    "voice": "Aoede",
-                },
-            ],
-            "turns": [
-                {"speaker": "Narrator", "text": "The door opens.", "style": "Calm"},
-                {"speaker": "Mira", "text": "We made it!", "style": "Excited"},
-            ],
-        }
-
-    def generate_content(self, **_: object) -> SimpleNamespace:
-        return SimpleNamespace(text=json.dumps(self.plan))
 
 
 class FakeInteractions:
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
-        self.lock = threading.Lock()
-        self.active_requests = 0
-        self.max_concurrent_requests = 0
 
     def create(self, **kwargs: Any) -> SimpleNamespace:
-        with self.lock:
-            self.requests.append(kwargs)
-            self.active_requests += 1
-            self.max_concurrent_requests = max(self.max_concurrent_requests, self.active_requests)
-        try:
-            time.sleep(0.02)
-            generation_config = kwargs["generation_config"]
-            speech_config = generation_config["speech_config"]
-            voices = speech_config if isinstance(speech_config, list) else speech_config["speakers"]
-            sample = ord(voices[0]["voice"][0]) & 0xFF
-            wav_data = make_wav(bytes([sample]) * 2400, 24_000)
-            encoded = base64.b64encode(wav_data).decode("ascii")
-            return SimpleNamespace(output_audio=SimpleNamespace(data=encoded))
-        finally:
-            with self.lock:
-                self.active_requests -= 1
+        self.requests.append(kwargs)
+        voice = kwargs["generation_config"]["speech_config"][0]["voice"]
+        sample = ord(voice[0]) & 0xFF
+        wav_data = make_wav(bytes([sample]) * 2400, 24_000)
+        encoded = base64.b64encode(wav_data).decode("ascii")
+        return SimpleNamespace(output_audio=SimpleNamespace(data=encoded))
 
 
 class FakeClient:
-    def __init__(self, plan: dict[str, object] | None = None) -> None:
-        self.models = FakeModels(plan)
+    def __init__(self) -> None:
         self.interactions = FakeInteractions()
+
+
+class FakeStoryModels:
+    def __init__(self) -> None:
+        self.request: dict[str, Any] | None = None
+        self.client_closed = False
+
+    def generate_content(self, **kwargs: Any) -> SimpleNamespace:
+        if self.client_closed:
+            raise RuntimeError("The fake Gemini client closed before the request.")
+        self.request = kwargs
+        story = " ".join(["story"] * 405)
+        return SimpleNamespace(
+            text=json.dumps({
+                "title": "The Hidden Garden",
+                "summary": "A narrator-led story about a secret garden.",
+                "voiceover_script": story,
+            })
+        )
+
+
+class FakeClosingClient:
+    def __init__(self, models: Any) -> None:
+        self.models = models
+
+    def __del__(self) -> None:
+        self.models.client_closed = True
 
 
 def make_wav(pcm: bytes, sample_rate: int) -> bytes:
@@ -100,7 +85,75 @@ def make_wav(pcm: bytes, sample_rate: int) -> bytes:
 class AudioOutputTests(unittest.TestCase):
     def test_whitespace_only_script_is_rejected(self) -> None:
         with self.assertRaises(ValidationError):
-            AudioRequest(script="   ")
+            AudioRequest(script="   ", voice="Kore")
+
+    def test_audio_request_defaults_voice_and_rejects_unsupported_voice(self) -> None:
+        self.assertEqual(AudioRequest(script="A short script.").voice, "Kore")
+        with self.assertRaises(ValidationError):
+            AudioRequest(script="A short script.", voice="UnsupportedVoice")
+
+    def test_story_request_validates_language_and_duration(self) -> None:
+        request = StoryRequest(
+            prompt="A secret garden",
+            language="English",
+            duration_minutes=4,
+        )
+        self.assertEqual(request.prompt, "A secret garden")
+        with self.assertRaises(ValidationError):
+            StoryRequest(prompt="A secret garden", language="French", duration_minutes=4)
+        with self.assertRaises(ValidationError):
+            StoryRequest(prompt="A secret garden", language="Hindi", duration_minutes=7)
+
+    def test_story_generation_uses_selected_language_and_duration(self) -> None:
+        models = FakeStoryModels()
+        request = StoryRequest(
+            prompt="A secret garden",
+            language="English",
+            duration_minutes=3,
+        )
+
+        with TestClient(app) as http_client, patch(
+            "app.main.get_client",
+            side_effect=lambda: FakeClosingClient(models),
+        ):
+            response = http_client.post(
+                "/api/generate-story",
+                json={
+                    "prompt": request.prompt,
+                    "language": request.language,
+                    "duration_minutes": request.duration_minutes,
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["title"], "The Hidden Garden")
+        self.assertEqual(response.json()["estimated_duration_minutes"], 3.0)
+        self.assertEqual(models.request["model"], "gemini-3.5-flash-lite")
+        self.assertIn("English", models.request["contents"][0])
+        self.assertIn("405 spoken words", models.request["contents"][0])
+
+    def test_media_identification_keeps_gemini_client_open_for_request(self) -> None:
+        class FakeIdentifyModels:
+            client_closed = False
+
+            def generate_content(self, **_: Any) -> SimpleNamespace:
+                if self.client_closed:
+                    raise RuntimeError("The fake Gemini client closed before the request.")
+                return SimpleNamespace(text=json.dumps({
+                    "title": "A test image",
+                    "identified_items": ["A tree"],
+                    "summary": "A tree in a garden.",
+                    "voiceover_script": "A tree stands in a garden.",
+                }))
+
+        models = FakeIdentifyModels()
+        with patch(
+            "app.main.get_client",
+            side_effect=lambda: FakeClosingClient(models),
+        ):
+            result = identify_media(b"image bytes", "image/png")
+
+        self.assertEqual(result.title, "A test image")
 
     def test_wav_round_trip_preserves_pcm(self) -> None:
         pcm = bytes(2400)
@@ -110,86 +163,36 @@ class AudioOutputTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             wav_to_pcm(make_wav(bytes(2200), 22_050))
 
-    def test_multiple_pcm_turns_produce_one_mp3(self) -> None:
-        mp3 = merge_pcm_to_mp3([bytes(4800), bytes(4800)])
+    def test_pcm_to_mp3_encodes_single_narration(self) -> None:
+        mp3 = pcm_to_mp3(bytes(4800))
         self.assertGreater(len(mp3), 100)
         self.assertEqual(mp3[0], 0xFF)
         self.assertEqual(mp3[1] & 0xE0, 0xE0)
 
-    def test_empty_audio_turn_is_rejected(self) -> None:
+    def test_empty_pcm_is_rejected(self) -> None:
         with self.assertRaises(HTTPException):
-            merge_pcm_to_mp3([])
+            pcm_to_mp3(b"")
 
-    def test_voiceover_uses_cast_voices_and_merges_turns(self) -> None:
+    def test_voiceover_uses_selected_voice_and_sends_one_tagged_script(self) -> None:
         client = FakeClient()
+        script = "The door opens.\n\n<cough> A voice answers."
         with patch("app.main.get_client", return_value=client):
-            mp3_data, cast = generate_voiceover("Narrator: The door opens. Mira: We made it!")
+            mp3_data = generate_voiceover(script, "Aoede")
 
-        self.assertEqual([speaker["voice"] for speaker in cast], ["Kore", "Aoede"])
         self.assertEqual(len(client.interactions.requests), 1)
         request = client.interactions.requests[0]
         self.assertEqual(
-            request["generation_config"]["speech_config"]["speakers"],
-            [
-                {"speaker": "Narrator", "voice": "Kore"},
-                {"speaker": "Mira", "voice": "Aoede"},
-            ],
+            request["generation_config"]["speech_config"],
+            [{"voice": "Aoede"}],
         )
-        self.assertEqual(len(mp3_data), len(merge_pcm_to_mp3([bytes([ord("K")]) * 2400])))
-        self.assertTrue(mp3_data.startswith(b"\xff"))
-
-    def test_large_cast_is_rendered_in_parallel_and_kept_in_script_order(self) -> None:
-        plan = {
-            "cast": [
-                {"name": name, "role": "Character", "description": "Clear voice", "voice": voice}
-                for name, voice in [("Narrator", "Kore"), ("Mira", "Aoede"), ("Pilot", "Puck")]
-            ],
-            "turns": [
-                {"speaker": name, "text": f"{name} speaks.", "style": "Natural"}
-                for name in ("Narrator", "Mira", "Pilot")
-            ],
-        }
-        client = FakeClient(plan)
-        rendered_chunks: list[list[bytes]] = []
-        temp_dirs: list[Path] = []
-
-        def capture_tracks(paths: list[Path]) -> bytes:
-            rendered_chunks.append([path.read_bytes() for path in paths])
-            temp_dirs.append(paths[0].parent)
-            return b"mp3"
-
-        with patch("app.main.get_client", return_value=client), patch(
-            "app.main.merge_pcm_files_to_mp3", side_effect=capture_tracks
-        ):
-            mp3_data, cast = generate_voiceover("Narrator. Mira. Pilot.")
-
-        self.assertEqual(mp3_data, b"mp3")
-        self.assertEqual(len(cast), 3)
-        self.assertEqual(len(client.interactions.requests), 3)
-        self.assertFalse(temp_dirs[0].exists())
-        self.assertEqual(temp_dirs[0].parent, VOICE_TEMP_ROOT)
-        self.assertGreater(client.interactions.max_concurrent_requests, 1)
+        content = request["input"][0]["content"]
+        self.assertEqual(len(content), 1)
         self.assertEqual(
-            rendered_chunks[0],
-            [bytes([ord(voice[0])]) * 2400 for voice in ("Kore", "Aoede", "Puck")],
+            content[0]["text"],
+            "The door opens.\n<short pause>\n<cough> A voice answers.",
         )
-
-    def test_temporary_voice_folder_is_removed_if_mp3_encoding_fails(self) -> None:
-        client = FakeClient()
-        temp_dirs: list[Path] = []
-
-        def fail_encoding(paths: list[Path]) -> bytes:
-            temp_dirs.append(paths[0].parent)
-            raise RuntimeError("MP3 encoding failed")
-
-        with patch("app.main.get_client", return_value=client), patch(
-            "app.main.merge_pcm_files_to_mp3", side_effect=fail_encoding
-        ):
-            with self.assertRaisesRegex(RuntimeError, "MP3 encoding failed"):
-                generate_voiceover("Narrator: The door opens.")
-
-        self.assertEqual(temp_dirs[0].parent, VOICE_TEMP_ROOT)
-        self.assertFalse(temp_dirs[0].exists())
+        self.assertEqual(content[0]["annotations"][0]["type"], "speech_metadata")
+        self.assertTrue(mp3_data.startswith(b"\xff"))
 
     def test_audio_job_records_progress_and_completed_mp3(self) -> None:
         job_id = "audio-job-test"
@@ -202,7 +205,7 @@ class AudioOutputTests(unittest.TestCase):
             )
         try:
             with patch("app.main.get_client", return_value=FakeClient()):
-                run_audio_job(job_id, "Narrator: The door opens.")
+                run_audio_job(job_id, "The door opens.", "Charon")
 
             with audio_jobs_lock:
                 job = audio_jobs[job_id]
@@ -210,7 +213,6 @@ class AudioOutputTests(unittest.TestCase):
                 self.assertEqual(job.progress, 100)
                 self.assertEqual(job.message, "Voiceover ready.")
                 self.assertIsNotNone(job.audio_data)
-                self.assertIsNotNone(job.cast)
         finally:
             with audio_jobs_lock:
                 audio_jobs.pop(job_id, None)
@@ -221,7 +223,16 @@ class AudioOutputTests(unittest.TestCase):
 
         with TestClient(app) as http_client:
             with patch("app.main.get_client", return_value=client):
-                accepted = http_client.post("/api/generate-audio", json={"script": script})
+                rejected = http_client.post(
+                    "/api/generate-audio",
+                    json={"script": script, "voice": "Unknown"},
+                )
+                self.assertEqual(rejected.status_code, 422)
+
+                accepted = http_client.post(
+                    "/api/generate-audio",
+                    json={"script": script, "voice": "Puck"},
+                )
                 self.assertEqual(accepted.status_code, 202)
                 job_id = accepted.json()["job_id"]
                 deadline = time.monotonic() + 5
@@ -236,6 +247,10 @@ class AudioOutputTests(unittest.TestCase):
 
                 self.assertEqual(status_data["status"], "completed")
                 self.assertEqual(status_data["progress"], 100)
+                self.assertEqual(
+                    client.interactions.requests[0]["generation_config"]["speech_config"],
+                    [{"voice": "Puck"}],
+                )
                 result = http_client.get(f"/api/generate-audio/{job_id}/result")
                 self.assertEqual(result.headers["content-type"], "audio/mpeg")
                 self.assertEqual(
@@ -243,6 +258,7 @@ class AudioOutputTests(unittest.TestCase):
                     'attachment; filename="voiceover.mp3"',
                 )
                 self.assertGreater(len(result.content), 100)
+                self.assertNotIn("x-voice-cast", result.headers)
                 self.assertEqual(http_client.get(f"/api/generate-audio/{job_id}").status_code, 404)
 
 

@@ -17,8 +17,12 @@ const progressTrack = document.querySelector("#progress-track");
 const progressFill = document.querySelector("#progress-fill");
 const progressMessage = document.querySelector("#progress-message");
 const progressPercent = document.querySelector("#progress-percent");
+const storyModeButton = document.querySelector("#story-mode");
 const mediaModeButton = document.querySelector("#media-mode");
 const scriptModeButton = document.querySelector("#script-mode");
+const storyPromptInput = document.querySelector("#story-prompt");
+const generateStoryButton = document.querySelector("#generate-story-button");
+const storyError = document.querySelector("#story-error");
 const pastedScriptInput = document.querySelector("#pasted-script");
 const useScriptButton = document.querySelector("#use-script-button");
 const scriptError = document.querySelector("#script-error");
@@ -51,17 +55,22 @@ function setBusy(button, busy, label) {
 }
 
 function setSourceMode(mode) {
-  const isMedia = mode === "media";
-  mediaModeButton.classList.toggle("active", isMedia);
-  mediaModeButton.setAttribute("aria-selected", String(isMedia));
-  scriptModeButton.classList.toggle("active", !isMedia);
-  scriptModeButton.setAttribute("aria-selected", String(!isMedia));
-  document.querySelector("#media-source-panel").classList.toggle("hidden", !isMedia);
-  document.querySelector("#script-source-panel").classList.toggle("hidden", isMedia);
+  const modes = {
+    story: [storyModeButton, document.querySelector("#story-source-panel")],
+    media: [mediaModeButton, document.querySelector("#media-source-panel")],
+    script: [scriptModeButton, document.querySelector("#script-source-panel")],
+  };
+  Object.entries(modes).forEach(([name, [button, panel]]) => {
+    const active = name === mode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+    panel.classList.toggle("hidden", !active);
+  });
 }
 
 identifyButton.dataset.label = "Identify media";
 generateButton.dataset.label = "Generate voiceover";
+generateStoryButton.dataset.label = "Generate story";
 
 function selectFile(file) {
   if (!file) return;
@@ -101,7 +110,12 @@ function selectFile(file) {
 function renderIdentification(data, sourceLabel = "GEMINI IDENTIFICATION") {
   document.querySelector("#result-source-label").textContent = sourceLabel;
   document.querySelector("#result-title").textContent = data.title;
-  document.querySelector("#result-summary").textContent = data.summary;
+  document.querySelector("#result-summary").textContent = data.estimated_duration_minutes
+    ? `${data.summary} Approximate narration: ${data.estimated_duration_minutes} minutes.`
+    : data.summary;
+  document.querySelector("#story-estimate").textContent = data.estimated_duration_minutes
+    ? `~${data.estimated_duration_minutes} MIN  `
+    : "";
   document.querySelector("#result-time").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const items = document.querySelector("#identified-items");
   items.replaceChildren();
@@ -116,43 +130,13 @@ function renderIdentification(data, sourceLabel = "GEMINI IDENTIFICATION") {
   updateScriptState();
   emptyState.classList.add("hidden");
   result.classList.remove("hidden");
+  document.querySelector("#voice-selection").classList.remove("hidden");
   generateButton.disabled = !scriptInput.value.trim();
   clearAudio();
-  renderVoiceCast([]);
-}
-
-function renderVoiceCast(cast) {
-  const container = document.querySelector("#voice-cast");
-  container.replaceChildren();
-  if (!cast.length) {
-    const empty = document.createElement("span");
-    empty.className = "cast-empty";
-    empty.textContent = "Gemini will match a voice to each narrator and character.";
-    container.append(empty);
-    return;
-  }
-  cast.forEach((speaker) => {
-    const card = document.createElement("div");
-    card.className = "cast-card";
-    const identity = document.createElement("div");
-    identity.className = "cast-identity";
-    const name = document.createElement("strong");
-    name.textContent = speaker.name;
-    const role = document.createElement("span");
-    role.textContent = speaker.role;
-    identity.append(name, role);
-    const voice = document.createElement("span");
-    voice.className = "cast-voice";
-    voice.textContent = speaker.voice;
-    const description = document.createElement("p");
-    description.textContent = speaker.description;
-    card.append(identity, voice, description);
-    container.append(card);
-  });
 }
 
 function updateScriptState() {
-  document.querySelector("#character-count").textContent = `${scriptInput.value.length} / 5000`;
+  document.querySelector("#character-count").textContent = `${scriptInput.value.length} / 12000`;
   generateButton.disabled = !scriptInput.value.trim();
 }
 
@@ -221,11 +205,59 @@ document.querySelector("#sample-button").addEventListener("click", () => {
   document.querySelector("#result-title").scrollIntoView({ behavior: "smooth", block: "nearest" });
 });
 
+storyModeButton.addEventListener("click", () => setSourceMode("story"));
 mediaModeButton.addEventListener("click", () => setSourceMode("media"));
 scriptModeButton.addEventListener("click", () => setSourceMode("script"));
 
+storyPromptInput.addEventListener("input", () => {
+  generateStoryButton.disabled = !storyPromptInput.value.trim();
+  clearNotice(storyError);
+});
+
+document.querySelectorAll(".story-starter").forEach((button) => {
+  button.addEventListener("click", () => {
+    storyPromptInput.value = button.dataset.prompt;
+    generateStoryButton.disabled = false;
+    clearNotice(storyError);
+    storyPromptInput.focus();
+  });
+});
+
+generateStoryButton.addEventListener("click", async () => {
+  const prompt = storyPromptInput.value.trim();
+  if (!prompt) {
+    showNotice(storyError, "Enter a story idea or choose a sample story idea first.");
+    return;
+  }
+  clearNotice(storyError);
+  clearNotice(audioError);
+  setBusy(generateStoryButton, true, "Writing your story...");
+  try {
+    const response = await fetch("/api/generate-story", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt,
+        language: document.querySelector("#story-language").value,
+        duration_minutes: Number(document.querySelector("#story-duration").value),
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(await responseError(response, "Could not generate the story."));
+    }
+    const data = await response.json();
+    renderIdentification(data, "GEMINI STORY");
+    document.querySelector("#result-title").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (error) {
+    showNotice(storyError, error.message || "Unable to reach the studio server. Check your connection and try again.");
+  } finally {
+    setBusy(generateStoryButton, false, "Writing your story...");
+    generateStoryButton.disabled = !storyPromptInput.value.trim();
+  }
+});
+
 pastedScriptInput.addEventListener("input", () => {
-  document.querySelector("#paste-character-count").textContent = `${pastedScriptInput.value.length} / 5000`;
+  document.querySelector("#paste-character-count").textContent = `${pastedScriptInput.value.length} / 12000`;
   useScriptButton.disabled = !pastedScriptInput.value.trim();
   clearNotice(scriptError);
 });
@@ -239,7 +271,7 @@ useScriptButton.addEventListener("click", () => {
   renderIdentification({
     title: "Your pasted script",
     identified_items: [],
-    summary: "Ready for voice casting. Gemini will identify narrator and character turns, match suitable voices, and generate one MP3.",
+    summary: "Choose one narrator voice to read your complete script and generate a single MP3.",
     voiceover_script: script,
   }, "PASTED SCRIPT");
   clearNotice(scriptError);
@@ -267,7 +299,17 @@ identifyButton.addEventListener("click", async () => {
   }
 });
 
-scriptInput.addEventListener("input", updateScriptState);
+scriptInput.addEventListener("input", () => {
+  updateScriptState();
+  clearAudio();
+  audioProgress.classList.add("hidden");
+});
+
+document.querySelector("#narrator-voice").addEventListener("change", () => {
+  clearAudio();
+  audioProgress.classList.add("hidden");
+  clearNotice(audioError);
+});
 
 generateButton.addEventListener("click", async () => {
   clearNotice(audioError);
@@ -281,6 +323,7 @@ generateButton.addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         script: scriptInput.value,
+        voice: document.querySelector("#narrator-voice").value,
       }),
     });
     if (!startResponse.ok) {
@@ -310,13 +353,6 @@ generateButton.addEventListener("click", async () => {
     audioPlayer.src = audioUrl;
     downloadLink.href = audioUrl;
     downloadLink.download = "voiceover.mp3";
-    const encodedCast = response.headers.get("X-Voice-Cast");
-    if (encodedCast) {
-      const base64 = encodedCast.replace(/-/g, "+").replace(/_/g, "/");
-      const binary = atob(base64);
-      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-      renderVoiceCast(JSON.parse(new TextDecoder().decode(bytes)));
-    }
     audioResult.classList.remove("hidden");
   } catch (error) {
     audioProgress.classList.add("hidden");

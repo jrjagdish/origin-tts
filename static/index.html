@@ -23,11 +23,11 @@
       <section class="intro">
         <div>
           <p class="eyebrow">YOUR CREATIVE WORKSPACE</p>
-          <h1>Make something<br /><span>worth listening to.</span></h1>
-          <p class="intro-copy">Turn media into a story, or bring a script of your own.</p>
+          <h1>Build a story<br /><span>worth listening to.</span></h1>
+          <p class="intro-copy">Shape a story with AI, then let Gemini bring it to life.</p>
         </div>
         <div class="step-rail" aria-label="Studio workflow">
-          <span class="step active"><span>01</span> Add your source</span><i></i>
+          <span class="step active"><span>01</span> Create a story</span><i></i>
           <span class="step"><span>02</span> Shape the script</span><i></i>
           <span class="step"><span>03</span> Create voice</span>
         </div>
@@ -38,17 +38,52 @@
           <div class="panel-heading">
             <div class="panel-title">
               <span class="section-number">01</span>
-              <div><h2 id="source-heading">Choose your source</h2><p>Upload media or paste a script.</p></div>
+              <div><h2 id="source-heading">Create or bring a story</h2><p>Generate one, analyze media, or use your own script.</p></div>
             </div>
-            <span class="pill">SOURCE</span>
+            <span class="pill">STORY</span>
           </div>
 
           <div class="source-tabs" role="tablist" aria-label="Choose an input type">
-            <button class="source-tab active" id="media-mode" type="button" role="tab" aria-selected="true" aria-controls="media-source-panel">Upload media</button>
+            <button class="source-tab active" id="story-mode" type="button" role="tab" aria-selected="true" aria-controls="story-source-panel">AI story</button>
+            <button class="source-tab" id="media-mode" type="button" role="tab" aria-selected="false" aria-controls="media-source-panel">Upload media</button>
             <button class="source-tab" id="script-mode" type="button" role="tab" aria-selected="false" aria-controls="script-source-panel">Paste a script</button>
           </div>
 
-          <div id="media-source-panel" role="tabpanel" aria-labelledby="media-mode">
+          <div class="story-source" id="story-source-panel" role="tabpanel" aria-labelledby="story-mode">
+            <label class="paste-label" for="story-prompt">YOUR STORY IDEA <span>UP TO 2,000 CHARACTERS</span></label>
+            <textarea id="story-prompt" maxlength="2000" placeholder="A lighthouse keeper discovers that the stars are sending a message. What should the narrator invite the listener to decide?"></textarea>
+            <div class="story-options">
+              <label for="story-language">LANGUAGE
+                <select id="story-language">
+                  <option value="English">English</option>
+                  <option value="Hindi">Hindi</option>
+                </select>
+              </label>
+              <label for="story-duration">STORY LENGTH
+                <select id="story-duration">
+                  <option value="3">About 3 minutes</option>
+                  <option value="4" selected>About 4 minutes</option>
+                  <option value="5">About 5 minutes</option>
+                  <option value="6">About 6 minutes</option>
+                </select>
+              </label>
+            </div>
+            <div class="story-starters">
+              <span class="control-label">SAMPLE STORY IDEAS</span>
+              <div>
+                <button class="story-starter" type="button" data-prompt="A child finds a map hidden inside an old library book. The map leads to a forgotten garden that appears only at moonrise.">The moonlit garden</button>
+                <button class="story-starter" type="button" data-prompt="A quiet village wakes to discover that every shadow has moved. A curious young cartographer follows the shadows to learn what they are trying to show.">The wandering shadows</button>
+                <button class="story-starter" type="button" data-prompt="A lighthouse keeper receives a message from a ship that vanished many years ago. The listener must help decide whether to answer the signal or keep the lighthouse dark.">The last lighthouse</button>
+              </div>
+            </div>
+            <button class="button button-primary use-script-button" id="generate-story-button" type="button" disabled>
+              <span class="button-icon" aria-hidden="true">✦</span><span class="button-label">Generate story</span>
+            </button>
+            <p class="privacy-note"><span aria-hidden="true">◈</span> Gemini writes the story first; audio is created only when you choose Generate voiceover.</p>
+            <div class="notice hidden" id="story-error" role="alert"></div>
+          </div>
+
+          <div id="media-source-panel" class="hidden" role="tabpanel" aria-labelledby="media-mode">
             <label class="dropzone" id="dropzone" for="media-input" tabindex="0">
               <input id="media-input" type="file" accept="image/*,audio/*,video/*,.mp4,.mov,.webm,.mp3,.wav,.m4a,.aac,.ogg,.flac" />
               <span class="upload-icon" aria-hidden="true">
@@ -75,9 +110,9 @@
           </div>
 
           <div class="script-source hidden" id="script-source-panel" role="tabpanel" aria-labelledby="script-mode">
-            <label class="paste-label" for="pasted-script">YOUR SCRIPT <span>UP TO 5,000 CHARACTERS</span></label>
-            <textarea id="pasted-script" maxlength="5000" placeholder="Paste narration or dialogue here. Add speaker labels like “Narrator:” or “Maya:” to help identify each character."></textarea>
-            <div class="paste-footer"><span>Gemini will match a voice to each speaker.</span><span id="paste-character-count">0 / 5000</span></div>
+            <label class="paste-label" for="pasted-script">YOUR SCRIPT <span>UP TO 12,000 CHARACTERS</span></label>
+            <textarea id="pasted-script" maxlength="12000" placeholder="Paste a narration or script. The complete text will be read by one narrator."></textarea>
+            <div class="paste-footer"><span>Choose the narrator voice after loading your script.</span><span id="paste-character-count">0 / 12000</span></div>
             <button class="button button-primary use-script-button" id="use-script-button" type="button" disabled>
               <span class="button-icon" aria-hidden="true">✦</span><span>Use this script</span>
             </button>
@@ -101,21 +136,53 @@
           </div>
 
           <div class="result hidden" id="result">
-            <div class="result-topline"><span class="result-label" id="result-source-label">GEMINI IDENTIFICATION</span><span id="result-time"></span></div>
+            <div class="result-topline"><span class="result-label" id="result-source-label">GEMINI IDENTIFICATION</span><span><span id="story-estimate"></span><span id="result-time"></span></span></div>
             <h3 id="result-title"></h3>
             <div class="summary-block"><p id="result-summary"></p></div>
             <div class="identified-list hidden" id="identified-list">
               <span class="result-label">WHAT STANDS OUT</span><div id="identified-items"></div>
             </div>
             <label class="script-label" for="script-input"><span>VOICEOVER SCRIPT</span><span>EDITABLE</span></label>
-            <textarea id="script-input" maxlength="5000" placeholder="Your voiceover script will appear here..."></textarea>
-            <div class="script-footer"><span>Refine your words before generating audio.</span><span id="character-count">0 / 5000</span></div>
+            <textarea id="script-input" maxlength="12000" placeholder="Your voiceover script will appear here..."></textarea>
+            <div class="script-footer"><span>Refine your words before generating audio.</span><span id="character-count">0 / 12000</span></div>
           </div>
 
           <div class="voice-controls">
-            <div class="voice-plan">
-              <div class="voice-plan-heading"><span class="control-label">AI VOICE CAST</span><span class="auto-badge">AUTO-MATCHED</span></div>
-              <div class="voice-cast" id="voice-cast"><span class="cast-empty">Gemini will match a voice to each narrator and character.</span></div>
+            <div class="voice-selection hidden" id="voice-selection">
+              <label class="control-label" for="narrator-voice">NARRATOR VOICE</label>
+              <select id="narrator-voice">
+                <option value="Zephyr">Zephyr</option>
+                <option value="Puck">Puck</option>
+                <option value="Charon">Charon</option>
+                <option value="Kore" selected>Kore</option>
+                <option value="Fenrir">Fenrir</option>
+                <option value="Leda">Leda</option>
+                <option value="Orus">Orus</option>
+                <option value="Aoede">Aoede</option>
+                <option value="Callirrhoe">Callirrhoe</option>
+                <option value="Autonoe">Autonoe</option>
+                <option value="Enceladus">Enceladus</option>
+                <option value="Iapetus">Iapetus</option>
+                <option value="Umbriel">Umbriel</option>
+                <option value="Algieba">Algieba</option>
+                <option value="Despina">Despina</option>
+                <option value="Erinome">Erinome</option>
+                <option value="Algenib">Algenib</option>
+                <option value="Rasalgethi">Rasalgethi</option>
+                <option value="Laomedeia">Laomedeia</option>
+                <option value="Achernar">Achernar</option>
+                <option value="Alnilam">Alnilam</option>
+                <option value="Schedar">Schedar</option>
+                <option value="Gacrux">Gacrux</option>
+                <option value="Pulcherrima">Pulcherrima</option>
+                <option value="Achird">Achird</option>
+                <option value="Zubenelgenubi">Zubenelgenubi</option>
+                <option value="Vindemiatrix">Vindemiatrix</option>
+                <option value="Sadachbia">Sadachbia</option>
+                <option value="Sadaltager">Sadaltager</option>
+                <option value="Sulafat">Sulafat</option>
+              </select>
+              <p>One voice narrates the full script. Paragraph breaks add gentle pauses.</p>
             </div>
             <button class="button button-generate" id="generate-button" type="button" disabled>
               <span class="button-label">Generate voiceover</span><span class="generate-mark" aria-hidden="true">↗</span>
