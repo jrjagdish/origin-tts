@@ -9,6 +9,8 @@ const result = document.querySelector("#result");
 const scriptInput = document.querySelector("#script-input");
 const generateButton = document.querySelector("#generate-button");
 const audioError = document.querySelector("#audio-error");
+const narratorVoice = document.querySelector("#narrator-voice");
+const refreshVoicesButton = document.querySelector("#refresh-voices-button");
 const audioResult = document.querySelector("#audio-result");
 const audioPlayer = document.querySelector("#audio-player");
 const downloadLink = document.querySelector("#download-link");
@@ -30,6 +32,8 @@ const scriptError = document.querySelector("#script-error");
 let selectedFile = null;
 let mediaUrl = null;
 let audioUrl = null;
+let voiceCatalogLoaded = false;
+let voiceCatalogLoading = false;
 
 const sampleResult = {
   title: "A quiet moment by the coast",
@@ -133,11 +137,12 @@ function renderIdentification(data, sourceLabel = "GEMINI IDENTIFICATION") {
   document.querySelector("#voice-selection").classList.remove("hidden");
   generateButton.disabled = !scriptInput.value.trim();
   clearAudio();
+  loadVoices();
 }
 
 function updateScriptState() {
   document.querySelector("#character-count").textContent = `${scriptInput.value.length} / 12000`;
-  generateButton.disabled = !scriptInput.value.trim();
+  generateButton.disabled = !scriptInput.value.trim() || !narratorVoice.value;
 }
 
 function clearAudio() {
@@ -168,6 +173,56 @@ async function responseError(response, fallback) {
 
 function wait(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function loadVoices(force = false) {
+  if (voiceCatalogLoading || (voiceCatalogLoaded && !force)) return;
+  voiceCatalogLoading = true;
+  narratorVoice.disabled = true;
+  refreshVoicesButton.disabled = true;
+  refreshVoicesButton.querySelector(".button-label").textContent = "Loading voices...";
+  try {
+    const response = await fetch("/api/voices");
+    if (!response.ok) {
+      throw new Error(await responseError(response, "Could not load available voices."));
+    }
+    const voices = await response.json();
+    if (!Array.isArray(voices) || voices.length === 0) {
+      throw new Error("Google returned no voices for this API key.");
+    }
+
+    const previousVoice = narratorVoice.value;
+    const options = voices.map((voice) => {
+      const option = document.createElement("option");
+      option.value = voice.id;
+      const details = [voice.language_code, voice.accent].filter(Boolean).join(" · ");
+      option.textContent = details
+        ? `${voice.display_name} — ${details}`
+        : voice.display_name;
+      if (voice.description) option.title = voice.description;
+      return option;
+    });
+    narratorVoice.replaceChildren(...options);
+    narratorVoice.value = voices.some((voice) => voice.id === previousVoice)
+      ? previousVoice
+      : voices.find((voice) => voice.id === "Kore")?.id || voices[0].id;
+    narratorVoice.disabled = false;
+    voiceCatalogLoaded = true;
+    clearNotice(audioError);
+    updateScriptState();
+  } catch (error) {
+    if (!voiceCatalogLoaded) {
+      narratorVoice.replaceChildren(new Option("Could not load voices", ""));
+    } else {
+      narratorVoice.disabled = false;
+    }
+    showNotice(audioError, error.message || "Unable to load voices from Google.");
+    updateScriptState();
+  } finally {
+    voiceCatalogLoading = false;
+    refreshVoicesButton.disabled = false;
+    refreshVoicesButton.querySelector(".button-label").textContent = "Refresh voices";
+  }
 }
 
 fileInput.addEventListener("change", () => selectFile(fileInput.files[0]));
@@ -305,11 +360,13 @@ scriptInput.addEventListener("input", () => {
   audioProgress.classList.add("hidden");
 });
 
-document.querySelector("#narrator-voice").addEventListener("change", () => {
+narratorVoice.addEventListener("change", () => {
   clearAudio();
   audioProgress.classList.add("hidden");
   clearNotice(audioError);
+  updateScriptState();
 });
+refreshVoicesButton.addEventListener("click", () => loadVoices(true));
 
 generateButton.addEventListener("click", async () => {
   clearNotice(audioError);
@@ -323,7 +380,7 @@ generateButton.addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         script: scriptInput.value,
-        voice: document.querySelector("#narrator-voice").value,
+        voice: narratorVoice.value,
       }),
     });
     if (!startResponse.ok) {
@@ -359,6 +416,6 @@ generateButton.addEventListener("click", async () => {
     showNotice(audioError, error.message || "Unable to reach the studio server. Check your connection and try again.");
   } finally {
     setBusy(generateButton, false, "Creating your voiceover...");
-    generateButton.disabled = !scriptInput.value.trim();
+    generateButton.disabled = !scriptInput.value.trim() || !narratorVoice.value;
   }
 });

@@ -43,6 +43,7 @@ class FakeInteractions:
 class FakeClient:
     def __init__(self) -> None:
         self.interactions = FakeInteractions()
+        self.voices = FakeVoices()
 
 
 class FakeStoryModels:
@@ -62,6 +63,54 @@ class FakeStoryModels:
                 "voiceover_script": story,
             })
         )
+
+
+class FakeVoices:
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+
+    def list(self, **kwargs: Any) -> SimpleNamespace:
+        self.requests.append(kwargs)
+        if kwargs.get("page_token") == "next":
+            return SimpleNamespace(
+                voices=[
+                    SimpleNamespace(
+                        id="voice_custom",
+                        display_name="My Custom Voice",
+                        description="A warm custom narrator.",
+                        language_code="en-US",
+                        accent="American",
+                        type="prompted",
+                    )
+                ],
+                next_page_token=None,
+            )
+        return SimpleNamespace(
+            voices=[
+                SimpleNamespace(
+                    id="Kore",
+                    display_name="Kore",
+                    description="Firm",
+                    language_code="en-US",
+                    accent="American",
+                    type="prebuilt",
+                ),
+                SimpleNamespace(
+                    id="Puck",
+                    display_name="Puck",
+                    description="Upbeat",
+                    language_code="en-US",
+                    accent="American",
+                    type="prebuilt",
+                ),
+            ],
+            next_page_token="next",
+        )
+
+
+class FakeVoiceClient:
+    def __init__(self) -> None:
+        self.voices = FakeVoices()
 
 
 class FakeClosingClient:
@@ -87,10 +136,14 @@ class AudioOutputTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             AudioRequest(script="   ", voice="Kore")
 
-    def test_audio_request_defaults_voice_and_rejects_unsupported_voice(self) -> None:
+    def test_audio_request_accepts_dynamic_voice_ids_and_rejects_blank(self) -> None:
         self.assertEqual(AudioRequest(script="A short script.").voice, "Kore")
+        self.assertEqual(
+            AudioRequest(script="A short script.", voice="voice_custom").voice,
+            "voice_custom",
+        )
         with self.assertRaises(ValidationError):
-            AudioRequest(script="A short script.", voice="UnsupportedVoice")
+            AudioRequest(script="A short script.", voice="   ")
 
     def test_story_request_validates_language_and_duration(self) -> None:
         request = StoryRequest(
@@ -131,6 +184,27 @@ class AudioOutputTests(unittest.TestCase):
         self.assertEqual(models.request["model"], "gemini-3.5-flash-lite")
         self.assertIn("English", models.request["contents"][0])
         self.assertIn("405 spoken words", models.request["contents"][0])
+        self.assertIn("<gasp>", models.request["contents"][0])
+        self.assertIn("non-vocal sound-effect tags", models.request["contents"][0])
+
+    def test_voices_route_returns_google_voice_catalog_across_pages(self) -> None:
+        client = FakeVoiceClient()
+        with TestClient(app) as http_client, patch(
+            "app.main.get_client",
+            return_value=client,
+        ):
+            response = http_client.get("/api/voices")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [voice["id"] for voice in response.json()],
+            ["Kore", "Puck", "voice_custom"],
+        )
+        self.assertEqual(response.json()[2]["display_name"], "My Custom Voice")
+        self.assertEqual(client.voices.requests, [
+            {"page_size": 1000},
+            {"page_size": 1000, "page_token": "next"},
+        ])
 
     def test_media_identification_keeps_gemini_client_open_for_request(self) -> None:
         class FakeIdentifyModels:

@@ -127,6 +127,9 @@ h2 { font: 600 14px "Manrope", sans-serif; letter-spacing: -.3px; margin: 0 0 5p
 .voice-selection select { display: block; width: 100%; height: 36px; margin-top: 6px; border: 1px solid #e5eadf; border-radius: 5px; padding: 0 9px; color: #4c594f; background: #fcfdf9; font: 10px "DM Sans", sans-serif; outline: none; }
 .voice-selection select:focus-visible { border-color: #b5ce91; box-shadow: 0 0 0 3px #b5ce911a; }
 .voice-selection p { color: #a0a9a0; margin: 6px 0 0; font-size: 8px; line-height: 1.5; }
+.voice-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.voice-actions p { flex: 1; }
+.voice-actions .button { flex: 0 0 auto; min-height: 28px; padding: 0 8px; font-size: 8px; }
 .button-generate { width: 100%; min-height: 41px; margin-top: 13px; padding: 0 13px 0 15px; border-radius: 6px; background: var(--green); color: #2f3c27; display: flex; align-items: center; justify-content: space-between; font: 600 10px "Manrope", sans-serif; }
 .button-generate:hover:not(:disabled) { background: #b9ef56; }
 .generate-mark { font-size: 15px; }

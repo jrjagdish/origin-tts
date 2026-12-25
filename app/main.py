@@ -32,39 +32,8 @@ STORY_MODEL = os.getenv("GEMINI_STORY_MODEL", "gemini-3.5-flash-lite")
 VOICE_MODEL = "gemini-3.8-flash-lite-tts"
 MAX_SCRIPT_CHARS = 12_000
 JOB_TTL_SECONDS = 30 * 60
+VOICE_CATALOG_TTL_SECONDS = 5 * 60
 SAMPLE_RATE = 24_000
-TTS_VOICES = (
-    "Zephyr",
-    "Puck",
-    "Charon",
-    "Kore",
-    "Fenrir",
-    "Leda",
-    "Orus",
-    "Aoede",
-    "Callirrhoe",
-    "Autonoe",
-    "Enceladus",
-    "Iapetus",
-    "Umbriel",
-    "Algieba",
-    "Despina",
-    "Erinome",
-    "Algenib",
-    "Rasalgethi",
-    "Laomedeia",
-    "Achernar",
-    "Alnilam",
-    "Schedar",
-    "Gacrux",
-    "Pulcherrima",
-    "Achird",
-    "Zubenelgenubi",
-    "Vindemiatrix",
-    "Sadachbia",
-    "Sadaltager",
-    "Sulafat",
-)
 SUPPORTED_TYPES = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -99,6 +68,9 @@ class AudioJob:
 
 audio_jobs: dict[str, AudioJob] = {}
 audio_jobs_lock = Lock()
+voice_catalog: list["VoiceOption"] | None = None
+voice_catalog_expires_at = 0.0
+voice_catalog_lock = Lock()
 audio_job_executor = ThreadPoolExecutor(
     max_workers=2, thread_name_prefix="voiceover-job"
 )
@@ -113,7 +85,7 @@ class IdentificationResult(BaseModel):
 
 class AudioRequest(BaseModel):
     script: str = Field(min_length=1, max_length=MAX_SCRIPT_CHARS)
-    voice: str = "Kore"
+    voice: str = Field(default="Kore", min_length=1, max_length=256)
 
     @field_validator("script")
     @classmethod
@@ -125,9 +97,10 @@ class AudioRequest(BaseModel):
 
     @field_validator("voice")
     @classmethod
-    def voice_must_be_supported(cls, value: str) -> str:
-        if value not in TTS_VOICES:
-            raise ValueError("Choose a supported narrator voice.")
+    def voice_must_contain_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Choose a narrator voice.")
         return value
 
 
@@ -153,6 +126,15 @@ class StoryContent(BaseModel):
 
 class StoryResult(StoryContent):
     estimated_duration_minutes: float
+
+
+class VoiceOption(BaseModel):
+    id: str
+    display_name: str
+    description: str | None = None
+    language_code: str | None = None
+    accent: str | None = None
+    type: str | None = None
 
 
 class AudioJobAccepted(BaseModel):
@@ -274,6 +256,12 @@ def generate_story(request: StoryRequest) -> StoryResult:
         "Do not add speaker labels, dialogue character names as prefixes, markdown, "
         "chapter headings, production notes, or sound-effect directions. "
         "Natural character dialogue inside the narration is allowed. "
+        "Keep the voiceover_script as a clean spoken transcript, but add a few "
+        "purposeful inline vocal tags in angle brackets to make emotional moments "
+        "more expressive. Use supported vocal tags such as <gasp>, <sigh>, "
+        "<laugh>, <breath>, and <short pause> only where a human narrator would "
+        "naturally use them. Do not overuse tags, replace spoken words with them, "
+        "or add non-vocal sound-effect tags. "
         f"Write the entire story in {request.language}. "
         f"Aim for approximately {target_words} spoken words, suitable for "
         f"{request.duration_minutes} minutes of natural narration. "
@@ -365,6 +353,53 @@ def add_voice_tags(script: str) -> str:
     )
 
 
+def list_available_voices(force_refresh: bool = False) -> list[VoiceOption]:
+    global voice_catalog, voice_catalog_expires_at
+    now = time.monotonic()
+    with voice_catalog_lock:
+        if (
+            not force_refresh
+            and voice_catalog is not None
+            and now < voice_catalog_expires_at
+        ):
+            return list(voice_catalog)
+
+    client = get_client()
+    voices: list[VoiceOption] = []
+    page_token: str | None = None
+    try:
+        while True:
+            page_options: dict[str, Any] = {"page_size": 1000}
+            if page_token:
+                page_options["page_token"] = page_token
+            response = client.voices.list(**page_options)
+            for voice in getattr(response, "voices", None) or []:
+                voice_id = getattr(voice, "id", None) or getattr(voice, "name", None)
+                if not isinstance(voice_id, str) or not voice_id.strip():
+                    continue
+                voice_id = voice_id.strip()
+                display_name = getattr(voice, "display_name", None) or voice_id
+                voices.append(
+                    VoiceOption(
+                        id=voice_id,
+                        display_name=str(display_name),
+                        description=getattr(voice, "description", None),
+                        language_code=getattr(voice, "language_code", None),
+                        accent=getattr(voice, "accent", None),
+                        type=getattr(voice, "type", None),
+                    )
+                )
+            page_token = getattr(response, "next_page_token", None)
+            if not page_token:
+                break
+    except errors.APIError as error:
+        raise api_error(error) from error
+    with voice_catalog_lock:
+        voice_catalog = voices
+        voice_catalog_expires_at = time.monotonic() + VOICE_CATALOG_TTL_SECONDS
+    return voices
+
+
 def synthesize_script(client: genai.Client, script: str, voice: str) -> bytes:
     try:
         response = client.interactions.create(
@@ -380,9 +415,9 @@ def synthesize_script(client: genai.Client, script: str, voice: str) -> bytes:
                                 {
                                     "type": "speech_metadata",
                                     "style": (
-                                        "Clear, expressive single-narrator storytelling "
-                                        "with natural pacing and delivery that follows "
-                                        "the emotional tone of the text."
+                                        "Expressive audiobook narration with clear "
+                                        "articulation, natural pacing, and emotionally "
+                                        "responsive delivery that follows the story."
                                     ),
                                 }
                             ],
@@ -505,10 +540,21 @@ async def create_story(request: StoryRequest) -> StoryResult:
     return await run_in_threadpool(generate_story, request)
 
 
+@app.get("/api/voices", response_model=list[VoiceOption])
+async def get_voices() -> list[VoiceOption]:
+    return await run_in_threadpool(list_available_voices, True)
+
+
 @app.post("/api/generate-audio", response_model=AudioJobAccepted, status_code=202)
 async def create_audio_job(
     request: AudioRequest,
 ) -> AudioJobAccepted:
+    available_voices = await run_in_threadpool(list_available_voices)
+    if not any(voice.id == request.voice for voice in available_voices):
+        raise HTTPException(
+            status_code=422,
+            detail="Choose a narrator voice returned by GET /api/voices.",
+        )
     remove_expired_audio_jobs()
     job_id = uuid4().hex
     with audio_jobs_lock:
